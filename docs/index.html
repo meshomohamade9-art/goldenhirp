@@ -4,8 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>حاسبة المبيعات اليومية</title>
-<meta name="robots" content="noindex">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<meta name="claude:search" content="أداة بسيطة لتسجيل وحساب المبيعات اليومية لمتجر منتجات طبيعية. تضغط على اسم المنتج لإضافته للطلب، تختار التوصيل للمنزل أو للمكتب وشركة الشحن، فتحسب الأداة المبلغ وعدد الطلبات لكل شركة ولكل منتج. تشبه نقطة بيع مبسطة أو دفتر مبيعات يومي.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -40,14 +39,6 @@ header h1{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0}
 @media(max-width:760px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat.big{grid-column:1/-1}}
 #mode{margin:10px 0 0;font-size:13px;opacity:.85}
 </style>
-<style>
-#login[hidden]{display:none}
-#login{position:fixed;inset:0;background:var(--green);display:grid;place-items:center;z-index:20;padding:20px}
-#login form{background:var(--bg);color:var(--ink);border-radius:18px;padding:26px;width:min(380px,100%);display:grid;gap:12px}
-#login h2{font-size:26px}
-#logout{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.25);color:#fff}
-</style>
-<div id="login" hidden><form id="loginForm"><h2>تسجيل الدخول</h2><label><span class="small">البريد الإلكتروني</span><input id="lEmail" type="email" autocomplete="username" required></label><label><span class="small">كلمة المرور</span><input id="lPass" type="password" autocomplete="current-password" required></label><button class="go" style="margin:0">دخول</button><p class="small" id="lMsg" role="status"></p></form></div>
 <header>
   <div class="wrap">
     <div class="top">
@@ -57,7 +48,6 @@ header h1{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0}
         <input type="date" id="day" aria-label="التاريخ">
         <button id="prev" aria-label="اليوم السابق">‹</button>
         <button id="today">اليوم</button>
-        <button id="logout">خروج</button>
       </div>
     </div>
     <div class="stats">
@@ -232,9 +222,9 @@ main{padding:24px 0 40px}
       <label><span class="small">من تاريخ</span><input type="date" id="rFrom"></label>
       <label><span class="small">إلى تاريخ</span><input type="date" id="rTo"></label>
       <button class="go" id="rShow">عرض التقرير</button>
-      <button id="rDl" hidden>طباعة التقرير</button>
+      <button id="rDl" hidden>تنزيل التقرير للطباعة</button>
     </div>
-    <p class="small" id="rMsg" role="status">اختر فترة جاهزة أو حدّد الأيام بنفسك، ثم «عرض التقرير». بعد العرض اضغط «طباعة التقرير» (ويمكن حفظه PDF من نافذة الطباعة).</p>
+    <p class="small" id="rMsg" role="status">اختر فترة جاهزة أو حدّد الأيام بنفسك، ثم «عرض التقرير». للطباعة: نزّل التقرير وافتحه، فتظهر نافذة الطباعة تلقائيًا (ويمكن حفظه PDF منها).</p>
     <div id="repView"></div>
   </section>
 
@@ -296,17 +286,20 @@ const money=n=>{const d=cfg?Math.max(0,Math.min(3,+cfg.dec||0)):2;return Number(
 const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let q=Promise.resolve();
 function persistDay(){
-  const d=day, list=orders.slice();
-  q=q.then(async()=>{const {error}=await db.from('days').upsert({date:d,orders:list,updated_at:new Date().toISOString()});if(error)throw error}).catch(e=>{$('mode').textContent='تعذّر الحفظ — تحقق من الإنترنت ثم أعد المحاولة.'});
+  const d=day, data={date:d,orders:orders.slice()};
+  if(db){q=q.then(()=>db.doc('days/'+d).set(data)).catch(e=>{$('mode').textContent='تعذّر الحفظ: '+(e&&e.code||'')});}
+  else LS.set('sales-day-'+d,data);
 }
-async function persistCfg(){const {error}=await db.from('settings').upsert({id:1,data:cfg});if(error)throw error}
-let loadSeq=0;
-async function loadDay(){
-  const my=++loadSeq;orders=[];renderAll();
-  const {data,error}=await db.from('days').select('orders').eq('date',day).maybeSingle();
-  if(my!==loadSeq)return;
-  if(error){$('mode').textContent='تعذّر قراءة بيانات هذا اليوم';return}
-  orders=data&&data.orders?data.orders.slice():[];renderAll();
+function persistCfg(){
+  if(db) return db.doc('config/main').set(cfg);
+  LS.set('sales-cfg',cfg); return Promise.resolve();
+}
+function loadDay(){
+  if(unsubDay){unsubDay();unsubDay=null}
+  if(db){
+    orders=[];renderAll();
+    unsubDay=db.doc('days/'+day).onSnapshot(s=>{orders=s.exists?(s.data().orders||[]).slice():[];renderAll()},e=>{$('mode').textContent='تعذّر قراءة بيانات هذا اليوم'});
+  }else{const v=LS.get('sales-day-'+day);orders=v&&v.orders?v.orders:[];renderAll()}
 }
 
 /* ---------- render ---------- */
@@ -435,7 +428,7 @@ $('copy').addEventListener('click',async()=>{
 });
 
 /* reports */
-let dl=true, lastRep=null, kind='full';
+let dl=null, lastRep=null, kind='full';
 $('rKind').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b)return;kind=b.dataset.k;for(const x of $('rKind').children)x.classList.toggle('on',x===b);$('rCompBox').hidden=kind!=='company';if(kind==='company'){renderRComp()}if($('rFrom').value||$('rTo').value)showReport()});
 let rComp=null;
 function renderRComp(){if(!rComp||!cfg.companies.some(c=>c.name===rComp))rComp=cfg.companies[0]?cfg.companies[0].name:null;$('rComp').innerHTML=cfg.companies.map(c=>`<button data-n="${esc(c.name)}" class="${c.name===rComp?'on':''}">${esc(c.name)}</button>`).join('')}
@@ -482,9 +475,8 @@ for(const id of ['rFrom','rTo'])$(id).addEventListener('change',()=>{for(const x
 $('rShow').addEventListener('click',showReport);
 async function fetchRange(from,to){
   const out=[];
-  const {data,error}=await db.from('days').select('date,orders').gte('date',from).lte('date',to);
-  if(error)throw error;
-  for(const v of data||[])for(const o of (v.orders||[]))out.push(Object.assign({},o,{date:v.date}));
+  if(db){const snap=await db.collection('days').where('date','>=',from).where('date','<=',to).get();for(const d of snap.docs){const v=d.data();for(const o of (v.orders||[]))out.push(Object.assign({},o,{date:v.date}))}}
+  else{let d=from,n=0;while(d<=to&&n<800){const v=LS.get('sales-day-'+d);if(v&&v.orders)for(const o of v.orders)out.push(Object.assign({},o,{date:d}));d=shift(d,1);n++}}
   out.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));return out;
 }
 function reportBody(from,to,list){
@@ -510,7 +502,7 @@ async function showReport(){
     const list=await fetchRange(f,to);
     if(kind==='company'&&!rComp)renderRComp();const body=kind==='products'?productsBody(f,to,list):kind==='company'?companyBody(f,to,list,rComp):reportBody(f,to,list);lastRep={f,to,body,kind,comp:rComp};
     $('repView').innerHTML=body;
-    $('rMsg').textContent=list.length+' طلب في الفترة.';
+    $('rMsg').textContent=list.length+' طلب في الفترة.'+(dl?' اضغط «تنزيل التقرير للطباعة» ثم افتح الملف.':'');
     $('rDl').hidden=!dl;
   }catch(e){$('rMsg').textContent='تعذّر تجهيز التقرير، حاول مرة أخرى.'}
 }
@@ -519,10 +511,10 @@ $('rDl').addEventListener('click',async()=>{
   const css=[...document.querySelectorAll('style')].map(s=>s.textContent).filter(t=>t.includes('.rv')).join('');
   const doc=`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${lastRep.kind==='products'?'تقرير المنتجات':lastRep.kind==='company'?'كشف حساب '+esc(lastRep.comp):'تقرير المبيعات'} ${esc(lastRep.f)}${lastRep.f===lastRep.to?'':' - '+esc(lastRep.to)}</title><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;700&display=swap" rel="stylesheet"><style>body{font:15px/1.5 "IBM Plex Sans Arabic",Tahoma,sans-serif;margin:24px;color:#111;background:#fff}${css}.rv{border:0;padding:0}h2{break-after:avoid}tr{break-inside:avoid}@page{size:A4;margin:14mm}</style></head><body>${lastRep.body}<script>window.onload=function(){setTimeout(function(){window.print()},500)}<\/script></body></html>`;
   const name=(lastRep.kind==='products'?'تقرير-المنتجات-':lastRep.kind==='company'?'كشف-حساب-'+lastRep.comp.replace(/\s+/g,'-')+'-':'تقرير-المبيعات-')+lastRep.f+(lastRep.f===lastRep.to?'':'_'+lastRep.to)+'.html';
-  const w=window.open('','_blank');
-  if(w){w.document.open();w.document.write(doc);w.document.close()}
-  else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([doc],{type:'text/html'}));a.download=name;a.click();$('rMsg').textContent='تم تنزيل التقرير — افتحه للطباعة.'}
+  try{await dl.save({filename:name,data:doc});$('rMsg').textContent='تم التنزيل — افتح الملف لتظهر نافذة الطباعة.'}
+  catch(e){$('rMsg').textContent=e&&e.code==='declined'?'تم إلغاء التنزيل.':'تعذّر التنزيل هنا.'}
 });
+if(window.claude&&typeof claude.use==='function')claude.use('downloads').then(d=>{dl=d;if(lastRep)$('rDl').hidden=!dl}).catch(()=>{});
 
 /* settings */
 $('settings').addEventListener('toggle',()=>{if($('settings').open){edit=JSON.parse(JSON.stringify(cfg));renderSettings();$('setMsg').textContent=''}});
@@ -555,33 +547,32 @@ $('saveSet').addEventListener('click',async()=>{
 });
 
 /* ---------- start ---------- */
-// ↓↓↓ ضع هنا بيانات مشروعك في Supabase (Project Settings → API)
-const SUPABASE_URL='ضع_رابط_المشروع_هنا';
-const SUPABASE_ANON_KEY='ضع_المفتاح_العام_هنا';
-// ↑↑↑
-function boot(){typeId=typeId||(cfg.types[0]&&cfg.types[0].id);const t=curType();$('fee').value=t?t.fee:'';loadDay()}
-async function start(){
-  $('login').hidden=true;$('mode').textContent='جارٍ تحميل البيانات…';
-  const {data,error}=await db.from('settings').select('data').eq('id',1).maybeSingle();
-  if(error){$('mode').textContent='تعذّر الاتصال بقاعدة البيانات: '+error.message;return}
-  cfg=data&&data.data?JSON.parse(JSON.stringify(data.data)):JSON.parse(JSON.stringify(LOCAL_DEFAULT));
-  fixCfg(cfg);
-  $('mode').textContent='البيانات محفوظة في Supabase وتظهر على أي جهاز بعد تسجيل الدخول.';
+function startLocal(){
+  db=null;cfg=LS.get('sales-cfg')||JSON.parse(JSON.stringify(LOCAL_DEFAULT));
+  $('mode').textContent='البيانات محفوظة على هذا المتصفح فقط.';
   boot();
 }
-function showLogin(m){$('login').hidden=false;$('lMsg').textContent=m||'';setTimeout(()=>$('lEmail').focus(),50)}
-if(!window.supabase||SUPABASE_URL.indexOf('http')!==0){$('mode').textContent='لم يتم إعداد Supabase بعد — ضع رابط المشروع والمفتاح في الملف.';}
-else{
-  db=window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
-  db.auth.getSession().then(({data})=>{if(data.session)start();else showLogin()});
-  $('loginForm').addEventListener('submit',async e=>{
-    e.preventDefault();$('lMsg').textContent='جارٍ الدخول…';
-    const {error}=await db.auth.signInWithPassword({email:$('lEmail').value.trim(),password:$('lPass').value});
-    if(error){$('lMsg').textContent='البريد أو كلمة المرور غير صحيحة.';return}
-    $('lPass').value='';start();
-  });
-  $('logout').addEventListener('click',async()=>{await db.auth.signOut();cfg=null;orders=[];showLogin()});
-}
+function boot(){typeId=typeId||(cfg.types[0]&&cfg.types[0].id);const t=curType();$('fee').value=t?t.fee:'';loadDay()}
+
+const useP=(window.claude&&typeof claude.use==='function')?claude.use('db'):Promise.resolve(null);
+let settled=false;
+const timer=setTimeout(()=>{if(!settled){settled=true;startLocal()}},12000);
+useP.then(d=>{
+  if(settled)return;
+  if(!d){settled=true;clearTimeout(timer);startLocal();return}
+  db=d;
+  const t2=setTimeout(()=>{$('mode').textContent='تعذّر الوصول للبيانات بعد — تأكد من الاتصال بالإنترنت.'},10000);
+  db.doc('config/main').onSnapshot(s=>{
+    if(!s.exists&&s.metadata.fromCache)return;
+    clearTimeout(t2);
+    if(!settled){settled=true;clearTimeout(timer)}
+    const first=!cfg;
+    cfg=s.exists?JSON.parse(JSON.stringify(s.data())):JSON.parse(JSON.stringify(LOCAL_DEFAULT));
+    fixCfg(cfg);
+    $('mode').textContent='البيانات محفوظة تلقائيًا في حسابك وتظهر على أي جهاز.';
+    if(first)boot();else renderAll();
+  },e=>{clearTimeout(t2);if(!settled){settled=true;clearTimeout(timer)}startLocal()});
+}).catch(()=>{if(!settled){settled=true;clearTimeout(timer);startLocal()}});
 }
 </script>
 </body>
