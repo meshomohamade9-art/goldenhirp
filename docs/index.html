@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>حاسبة المبيعات اليومية</title>
+<meta name="robots" content="noindex">
 <meta name="claude:search" content="أداة بسيطة لتسجيل وحساب المبيعات اليومية لمتجر منتجات طبيعية. تضغط على اسم المنتج لإضافته للطلب، تختار التوصيل للمنزل أو للمكتب وشركة الشحن، فتحسب الأداة المبلغ وعدد الطلبات لكل شركة ولكل منتج. تشبه نقطة بيع مبسطة أو دفتر مبيعات يومي.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -39,6 +41,17 @@ header h1{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0}
 @media(max-width:760px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat.big{grid-column:1/-1}}
 #mode{margin:10px 0 0;font-size:13px;opacity:.85}
 </style>
+<style>
+#login[hidden]{display:none}
+#login{position:fixed;inset:0;background:var(--green);display:grid;place-items:center;z-index:20;padding:20px}
+#login form{background:var(--bg);color:var(--ink);border-radius:18px;padding:26px;width:min(380px,100%);display:grid;gap:12px}
+#login h2{font-size:26px}
+.hbtn{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.25);color:#fff}
+.statusbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px;font-size:13px}
+#sync{display:inline-block;padding:4px 12px;border-radius:99px;background:rgba(255,255,255,.15);color:#fff;font-weight:500}
+#sync[data-s=ok]{background:#2e7d32}#sync[data-s=busy]{background:var(--acc);color:#1b1300}#sync[data-s=err]{background:#c62828}#sync[data-s=off]{background:#5a5a5a}
+</style>
+<div id="login" hidden><form id="loginForm"><h2>تسجيل الدخول</h2><label><span class="small">البريد الإلكتروني</span><input id="lEmail" type="email" autocomplete="username" required></label><label><span class="small">كلمة المرور</span><input id="lPass" type="password" autocomplete="current-password" required></label><button class="go" style="margin:0">دخول</button><p class="small" id="lMsg" role="status"></p></form></div>
 <header>
   <div class="wrap">
     <div class="top">
@@ -48,6 +61,7 @@ header h1{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0}
         <input type="date" id="day" aria-label="التاريخ">
         <button id="prev" aria-label="اليوم السابق">‹</button>
         <button id="today">اليوم</button>
+        <button id="logout" class="hbtn">خروج</button>
       </div>
     </div>
     <div class="stats">
@@ -57,7 +71,7 @@ header h1{font-size:clamp(28px,4vw,44px);line-height:1.05;margin:0}
       <div class="stat"><b id="sFees">0</b><span>تم دفع</span></div>
       <div class="stat big"><b id="sTotal">0</b><span>المبلغ المتبقي</span></div>
     </div>
-    <p id="mode">جارٍ تحميل البيانات…</p>
+    <div class="statusbar"><span id="sync" data-s="busy" role="status">جاري الاتصال…</span><span id="mode"></span></div>
   </div>
 </header>
 
@@ -228,9 +242,9 @@ main{padding:24px 0 40px}
       <label><span class="small">من تاريخ</span><input type="date" id="rFrom"></label>
       <label><span class="small">إلى تاريخ</span><input type="date" id="rTo"></label>
       <button class="go" id="rShow">عرض التقرير</button>
-      <button id="rDl" hidden>تنزيل التقرير للطباعة</button>
+      <button id="rDl" hidden>طباعة التقرير</button>
     </div>
-    <p class="small" id="rMsg" role="status">اختر فترة جاهزة أو حدّد الأيام بنفسك، ثم «عرض التقرير». للطباعة: نزّل التقرير وافتحه، فتظهر نافذة الطباعة تلقائيًا (ويمكن حفظه PDF منها).</p>
+    <p class="small" id="rMsg" role="status">اختر فترة جاهزة أو حدّد الأيام بنفسك، ثم «عرض التقرير». بعد العرض اضغط «طباعة التقرير» (ويمكن حفظه PDF من نافذة الطباعة).</p>
     <div id="repView"></div>
   </section>
 
@@ -258,6 +272,7 @@ main{padding:24px 0 40px}
     <div class="savebar">
       <button class="go" id="saveSet">حفظ الإعدادات</button>
       <button id="resetSet">استعادة المنتجات والشركات الأصلية</button>
+      <button id="backupBtn">تنزيل نسخة احتياطية من بياناتي</button>
       <span class="small" id="setMsg" role="status"></span>
     </div>
   </details>
@@ -283,34 +298,86 @@ const LOCAL_DEFAULT={sample:false,cur:'ر.ع',dec:3,
   companies:[{id:'c1',name:'وصلي',rates:{home:1.6,office:1}},{id:'c2',name:'جيناكم',rates:{home:2,office:1}},{id:'c3',name:'نول',rates:{home:1.5,office:1}}],
   types:[{id:'home',name:'توصيل للمنزل',fee:0},{id:'office',name:'توصيل للمكتب',fee:0}]};
 
-let db=null, cfg=null, day=todayStr(), orders=[], unsubDay=null;
+let cfg=null, day=todayStr(), orders=[];
 let cfeeTouched=false,custom={},cart={}, typeId=null, compId=null, feeTouched=false, lastAdded=null, edit=null, armed=null;
 
 const money=n=>{const d=cfg?Math.max(0,Math.min(3,+cfg.dec||0)):2;return Number(n||0).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})+' '+(cfg?cfg.cur:'')};
 
-/* ---------- storage ---------- */
+/* ---------- storage: Supabase + local cache/outbox ---------- */
 const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-let q=Promise.resolve();
-function persistDay(){
-  const d=day, data={date:d,orders:orders.slice()};
-  if(db){q=q.then(()=>db.doc('days/'+d).set(data)).catch(e=>{$('mode').textContent='تعذّر الحفظ: '+(e&&e.code||'')});}
-  else LS.set('sales-day-'+d,data);
-}
-function persistCfg(){
-  if(db) return db.doc('config/main').set(cfg);
-  LS.set('sales-cfg',cfg); return Promise.resolve();
-}
-function loadDay(){
-  if(unsubDay){unsubDay();unsubDay=null}
-  if(db){
-    orders=[];renderAll();
-    unsubDay=db.doc('days/'+day).onSnapshot(s=>{orders=s.exists?(s.data().orders||[]).slice():[];renderAll()},e=>{$('mode').textContent='تعذّر قراءة بيانات هذا اليوم'});
-  }else{const v=LS.get('sales-day-'+day);orders=v&&v.orders?v.orders:[];renderAll()}
-}
-
+let sb=null, userId=null, q=Promise.resolve(), retryT=null, upsertDayOK=null, upsertCfgOK=null;
+const K=s=>'sbx-'+userId+'-'+s;               // مفاتيح النسخة المحلية لكل مستخدم
+const stamp=()=>Date.now()+'-'+Math.random().toString(36).slice(2,6);
+function outbox(){const o=LS.get(K('outbox'));return o&&o.days?o:{days:{},cfg:null}}
+function setOutbox(o){LS.set(K('outbox'),o)}
+function pendingCount(){const o=outbox();return Object.keys(o.days).length+(o.cfg?1:0)}
+function setSync(s,t){const el=$('sync');el.dataset.s=s;el.textContent=t}
+const isConflictErr=e=>e&&(e.code==='42P10'||/ON CONFLICT|unique or exclusion constraint/i.test(e.message||''));
 let settles=[];
-async function loadSettle(){if(db){const s=await db.doc('config/settlements').get();settles=s.exists?(s.data().list||[]).slice():[]}else{settles=LS.get('sales-settle')||[]}}
-async function saveSettle(){if(db)await db.doc('config/settlements').set({list:settles});else LS.set('sales-settle',settles)}
+function cfgRow(){return Object.assign({},cfg,{settlements:settles})}
+async function writeDay(d,list){
+  const now=new Date().toISOString(),row={user_id:userId,sale_date:d,orders:list,updated_at:now};
+  if(upsertDayOK!==false){
+    const {error}=await sb.from('sales_days').upsert(row,{onConflict:'user_id,sale_date'});
+    if(!error){upsertDayOK=true;return}
+    if(!isConflictErr(error))throw error;
+    upsertDayOK=false;
+  }
+  const {data,error}=await sb.from('sales_days').update({orders:list,updated_at:now}).eq('user_id',userId).eq('sale_date',d).select('sale_date');
+  if(error)throw error;
+  if(!data||!data.length){const {error:e2}=await sb.from('sales_days').insert(row);if(e2)throw e2}
+}
+async function writeCfg(c){
+  const now=new Date().toISOString(),row={user_id:userId,config:c,updated_at:now};
+  if(upsertCfgOK!==false){
+    const {error}=await sb.from('sales_config').upsert(row,{onConflict:'user_id'});
+    if(!error){upsertCfgOK=true;return}
+    if(!isConflictErr(error))throw error;
+    upsertCfgOK=false;
+  }
+  const {data,error}=await sb.from('sales_config').update({config:c,updated_at:now}).eq('user_id',userId).select('user_id');
+  if(error)throw error;
+  if(!data||!data.length){const {error:e2}=await sb.from('sales_config').insert(row);if(e2)throw e2}
+}
+async function readDayRemote(d){
+  const {data,error}=await sb.from('sales_days').select('orders,updated_at').eq('user_id',userId).eq('sale_date',d).order('updated_at',{ascending:false}).limit(1);
+  if(error)throw error;return data&&data[0]?(Array.isArray(data[0].orders)?data[0].orders:[]):null;
+}
+async function readCfgRemote(){
+  const {data,error}=await sb.from('sales_config').select('config,updated_at').eq('user_id',userId).order('updated_at',{ascending:false}).limit(1);
+  if(error)throw error;return data&&data[0]?data[0].config:null;
+}
+/* رفع كل ما ينتظر الحفظ إلى Supabase، بالترتيب، مع إعادة المحاولة */
+function flush(){
+  if(!sb||!userId)return Promise.resolve();
+  const p=q.then(async()=>{
+    let o=outbox();if(!Object.keys(o.days).length&&!o.cfg)return;
+    if(!navigator.onLine){setSync('off','غير متصل بالإنترنت — '+pendingCount()+' تغيير ينتظر الحفظ');return}
+    setSync('busy','جاري الحفظ…');
+    for(const d of Object.keys(o.days)){const st=o.days[d];await writeDay(d,LS.get(K('day-'+d))||[]);const o2=outbox();if(o2.days[d]===st){delete o2.days[d];setOutbox(o2)}}
+    o=outbox();
+    if(o.cfg){const st=o.cfg;await writeCfg(LS.get(K('cfg'))||cfgRow());const o2=outbox();if(o2.cfg===st){o2.cfg=null;setOutbox(o2)}}
+    if(pendingCount())return flushLater(1500);
+    setSync('ok','تم الحفظ بنجاح');
+  }).catch(e=>{console.error(e);setSync('err','فشل الحفظ — ستتم إعادة المحاولة تلقائيًا');flushLater(20000)});
+  q=p;return p;
+}
+function flushLater(ms){clearTimeout(retryT);retryT=setTimeout(flush,ms)}
+function persistDay(){
+  const d=day;LS.set(K('day-'+d),orders.slice());
+  const o=outbox();o.days[d]=stamp();setOutbox(o);setSync('busy','جاري الحفظ…');flush();
+}
+function persistCfg(){LS.set(K('cfg'),cfgRow());const o=outbox();o.cfg=stamp();setOutbox(o);setSync('busy','جاري الحفظ…');return flush()}
+let loadSeq=0;
+async function loadDay(){
+  const my=++loadSeq,d=day,cached=LS.get(K('day-'+d));
+  orders=Array.isArray(cached)?cached.slice():[];renderAll();
+  if(outbox().days[d])return;                       // نسخة الجهاز أحدث ولم تُرفع بعد
+  try{const r=await readDayRemote(d);if(my!==loadSeq||outbox().days[d])return;orders=r?r.slice():[];LS.set(K('day-'+d),orders);renderAll()}
+  catch(e){if(my===loadSeq)setSync('off','تعذّر تحميل بيانات هذا اليوم من السيرفر — تُعرض النسخة المحفوظة على الجهاز')}
+}
+async function loadSettle(){}                        // التقفيلات تُحمَّل مع الإعدادات
+function saveSettle(){return persistCfg()}
 function afterSave(){q.then(()=>refreshOpen())}
 /* ---------- render ---------- */
 function curType(){return cfg.types.find(t=>t.id===typeId)}
@@ -429,7 +496,7 @@ $('copy').addEventListener('click',async()=>{
 });
 
 /* reports */
-let dl=null, lastRep=null, kind='full';
+let dl=true, lastRep=null, kind='full';
 $('rKind').addEventListener('click',e=>{const b=e.target.closest('[data-k]');if(!b)return;kind=b.dataset.k;for(const x of $('rKind').children)x.classList.toggle('on',x===b);$('rCompBox').hidden=kind!=='company';if(kind==='company'){renderRComp()}if($('rFrom').value||$('rTo').value)showReport()});
 let rComp=null;
 function renderRComp(){if(!rComp||!cfg.companies.some(c=>c.name===rComp))rComp=cfg.companies[0]?cfg.companies[0].name:null;$('rComp').innerHTML=cfg.companies.map(c=>`<button data-n="${esc(c.name)}" class="${c.name===rComp?'on':''}">${esc(c.name)}</button>`).join('')}
@@ -475,9 +542,16 @@ $('presets').addEventListener('click',e=>{
 for(const id of ['rFrom','rTo'])$(id).addEventListener('change',()=>{for(const x of $('presets').children)x.classList.remove('on')});
 $('rShow').addEventListener('click',showReport);
 async function fetchRange(from,to){
-  const out=[];
-  if(db){const snap=await db.collection('days').where('date','>=',from).where('date','<=',to).get();for(const d of snap.docs){const v=d.data();for(const o of (v.orders||[]))out.push(Object.assign({},o,{date:v.date}))}}
-  else{let d=from<shift(todayStr(),-799)?shift(todayStr(),-799):from,n=0;while(d<=to&&n<800){const v=LS.get('sales-day-'+d);if(v&&v.orders)for(const o of v.orders)out.push(Object.assign({},o,{date:d}));d=shift(d,1);n++}}
+  const byDay={};
+  try{
+    const {data,error}=await sb.from('sales_days').select('sale_date,orders,updated_at').eq('user_id',userId).gte('sale_date',from).lte('sale_date',to).order('updated_at',{ascending:false});
+    if(error)throw error;
+    for(const v of data||[]){const d=String(v.sale_date).slice(0,10);if(!(d in byDay))byDay[d]=Array.isArray(v.orders)?v.orders:[]}
+  }catch(e){                                         // بدون إنترنت: من النسخة المحفوظة على الجهاز
+    const pre=K('day-');for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf(pre)===0){const d=k.slice(pre.length);if(d>=from&&d<=to)byDay[d]=LS.get(k)||[]}}
+  }
+  const o=outbox();for(const d of Object.keys(o.days))if(d>=from&&d<=to)byDay[d]=LS.get(K('day-'+d))||[];
+  const out=[];for(const d of Object.keys(byDay))for(const x of byDay[d])out.push(Object.assign({},x,{date:d}));
   out.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));return out;
 }
 function reportBody(from,to,list){
@@ -503,7 +577,7 @@ async function showReport(){
     const list=await fetchRange(f,to);
     if(kind==='company'&&!rComp)renderRComp();const body=kind==='products'?productsBody(f,to,list):kind==='company'?companyBody(f,to,list,rComp):reportBody(f,to,list);lastRep={f,to,body,kind,comp:rComp};
     $('repView').innerHTML=body;
-    $('rMsg').textContent=list.length+' طلب في الفترة.'+(dl?' اضغط «تنزيل التقرير للطباعة» ثم افتح الملف.':'');
+    $('rMsg').textContent=list.length+' طلب في الفترة.';
     $('rDl').hidden=!dl;
   }catch(e){$('rMsg').textContent='تعذّر تجهيز التقرير، حاول مرة أخرى.'}
 }
@@ -512,11 +586,11 @@ async function outRep(lastRep){
   const css=[...document.querySelectorAll('style')].map(s=>s.textContent).filter(t=>t.includes('.rv')).join('');
   const doc=`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${lastRep.kind==='products'?'تقرير المنتجات':lastRep.kind==='company'?'كشف حساب '+esc(lastRep.comp):'تقرير المبيعات'} ${esc(lastRep.f)}${lastRep.f===lastRep.to?'':' - '+esc(lastRep.to)}</title><link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;700&display=swap" rel="stylesheet"><style>body{font:15px/1.5 "IBM Plex Sans Arabic",Tahoma,sans-serif;margin:24px;color:#111;background:#fff}${css}.rv{border:0;padding:0}h2{break-after:avoid}tr{break-inside:avoid}@page{size:A4;margin:14mm}</style></head><body>${lastRep.body}<script>window.onload=function(){setTimeout(function(){window.print()},500)}<\/script></body></html>`;
   const name=(lastRep.kind==='products'?'تقرير-المنتجات-':lastRep.kind==='company'?'كشف-حساب-'+lastRep.comp.replace(/\s+/g,'-')+'-':'تقرير-المبيعات-')+lastRep.f+(lastRep.f===lastRep.to?'':'_'+lastRep.to)+'.html';
-  try{await dl.save({filename:name,data:doc});$('rMsg').textContent='تم التنزيل — افتح الملف لتظهر نافذة الطباعة.'}
-  catch(e){$('rMsg').textContent=e&&e.code==='declined'?'تم إلغاء التنزيل.':'تعذّر التنزيل هنا.'}
+  const w=window.open('','_blank');
+  if(w){w.document.open();w.document.write(doc);w.document.close()}
+  else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([doc],{type:'text/html'}));a.download=name;document.body.appendChild(a);a.click();a.remove();$('rMsg').textContent='تم تنزيل التقرير — افتحه للطباعة.'}
 }
 $('rDl').addEventListener('click',()=>outRep(lastRep));
-if(window.claude&&typeof claude.use==='function')claude.use('downloads').then(d=>{dl=d;if(lastRep)$('rDl').hidden=!dl}).catch(()=>{});
 
 /* shipping accounts */
 let openList=[],openSeq=0,armedClose=null;
@@ -583,36 +657,80 @@ $('saveSet').addEventListener('click',async()=>{
     types:edit.types.map(t=>({id:t.id,name:(t.name||'').trim()||t.id,fee:parseFloat(t.fee)||0}))};
   cfg=n;edit=JSON.parse(JSON.stringify(n));renderSettings();renderAll();
   $('setMsg').textContent='جارٍ الحفظ…';
-  try{await persistCfg();$('setMsg').textContent='تم حفظ الإعدادات.'}catch(e){$('setMsg').textContent='تعذّر الحفظ، حاول مرة أخرى.'}
+  try{await persistCfg();$('setMsg').textContent=pendingCount()?'تم الحفظ على الجهاز — سيُرفع عند عودة الاتصال.':'تم حفظ الإعدادات.'}catch(e){$('setMsg').textContent='تعذّر الحفظ، حاول مرة أخرى.'}
 });
 
 /* ---------- start ---------- */
-function startLocal(){
-  db=null;cfg=LS.get('sales-cfg')||JSON.parse(JSON.stringify(LOCAL_DEFAULT));
-  $('mode').textContent='البيانات محفوظة على هذا المتصفح فقط.';
-  boot();
-}
+// ↓↓↓ إعدادات الاتصال بـ Supabase (Project Settings → API Keys)
+const SUPABASE_URL='https://xxspsctduuleoanmjail.supabase.co';
+const SUPABASE_KEY='sb_publishable_yc9QBodttmpungBvyZxy8Q_ZR0kj5KV';   // Publishable key (sb_publishable_...) — لا تضع Service Role Key أبدًا
+// ↑↑↑
 function boot(){typeId=typeId||(cfg.types[0]&&cfg.types[0].id);$('fee').value=0;loadDay();loadSettle().then(refreshOpen).catch(()=>{})}
-
-const useP=(window.claude&&typeof claude.use==='function')?claude.use('db'):Promise.resolve(null);
-let settled=false;
-const timer=setTimeout(()=>{if(!settled){settled=true;startLocal()}},12000);
-useP.then(d=>{
-  if(settled)return;
-  if(!d){settled=true;clearTimeout(timer);startLocal();return}
-  db=d;
-  const t2=setTimeout(()=>{$('mode').textContent='تعذّر الوصول للبيانات بعد — تأكد من الاتصال بالإنترنت.'},10000);
-  db.doc('config/main').onSnapshot(s=>{
-    if(!s.exists&&s.metadata.fromCache)return;
-    clearTimeout(t2);
-    if(!settled){settled=true;clearTimeout(timer)}
-    const first=!cfg;
-    cfg=s.exists?JSON.parse(JSON.stringify(s.data())):JSON.parse(JSON.stringify(LOCAL_DEFAULT));
-    fixCfg(cfg);
-    $('mode').textContent='البيانات محفوظة تلقائيًا في حسابك وتظهر على أي جهاز.';
-    if(first)boot();else renderAll();
-  },e=>{clearTimeout(t2);if(!settled){settled=true;clearTimeout(timer)}startLocal()});
-}).catch(()=>{if(!settled){settled=true;clearTimeout(timer);startLocal()}});
+/* نقل بيانات LocalStorage القديمة مرة واحدة، مع نسخة احتياطية */
+async function migrateLocal(){
+  const flag=K('migrated');if(LS.get(flag))return;
+  const days={};
+  for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);const m=k&&k.match(/^sales-day-(\d{4}-\d{2}-\d{2})$/);if(m){const v=LS.get(k);if(v&&Array.isArray(v.orders)&&v.orders.length)days[m[1]]=v.orders}}
+  const lc=LS.get('sales-cfg'),ls=LS.get('sales-settle'),nDays=Object.keys(days).length;
+  if(!nDays&&!lc&&!(Array.isArray(ls)&&ls.length)){LS.set(flag,{at:new Date().toISOString(),none:true});return}
+  if(!LS.get('sales-backup-before-supabase'))LS.set('sales-backup-before-supabase',{at:new Date().toISOString(),cfg:lc,settlements:ls,days});
+  setSync('busy','جاري نقل البيانات القديمة إلى Supabase…');
+  try{
+    for(const d of Object.keys(days)){const rem=await readDayRemote(d)||[];const ids=new Set(rem.map(o=>o.id));const merged=rem.concat(days[d].filter(o=>!ids.has(o.id)));await writeDay(d,merged);LS.set(K('day-'+d),merged)}
+    if(lc||(Array.isArray(ls)&&ls.length)){
+      const rc=await readCfgRemote();
+      const c=JSON.parse(JSON.stringify(rc||lc||LOCAL_DEFAULT));
+      const s=Array.isArray(c.settlements)?c.settlements:[];const ids=new Set(s.map(x=>x.id));
+      c.settlements=s.concat((Array.isArray(ls)?ls:[]).filter(x=>!ids.has(x.id)));
+      await writeCfg(c);
+    }
+    LS.set(flag,{at:new Date().toISOString(),days:nDays});
+    toast('تم نقل البيانات القديمة إلى Supabase ('+nDays+' يوم). النسخة الاحتياطية باقية على هذا الجهاز.',1);
+  }catch(e){console.error(e);setSync('err','فشل نقل البيانات القديمة — ستتم المحاولة مرة أخرى عند الفتح القادم')}
+}
+let started=false;
+async function start(user){
+  if(started&&userId===user.id)return;started=true;userId=user.id;
+  $('login').hidden=true;$('mode').textContent='الحساب: '+(user.email||'');
+  setSync('busy','جاري تحميل البيانات…');
+  if(navigator.onLine)await migrateLocal();
+  let c=null,offline=false;
+  try{c=await readCfgRemote()}catch(e){offline=true;c=LS.get(K('cfg'))}
+  if(outbox().cfg)c=LS.get(K('cfg'))||c;
+  c=JSON.parse(JSON.stringify(c||LOCAL_DEFAULT));
+  settles=Array.isArray(c.settlements)?c.settlements.slice():[];delete c.settlements;
+  cfg=fixCfg(c);LS.set(K('cfg'),cfgRow());
+  boot();
+  if(offline)setSync('off','غير متصل — تعمل الأداة من النسخة المحفوظة على الجهاز');
+  else if(pendingCount())flush();
+  else setSync('ok','متصل — البيانات محفوظة في Supabase');
+}
+function showLogin(m){started=false;userId=null;cfg=null;$('login').hidden=false;$('lMsg').textContent=m||'';setTimeout(()=>$('lEmail').focus(),50)}
+window.addEventListener('online',()=>{if(!userId)return;setSync('busy','عاد الاتصال — جاري المزامنة…');flush().then(()=>{if(cfg){loadDay();refreshOpen()}})});
+window.addEventListener('offline',()=>{if(userId)setSync('off','غير متصل بالإنترنت — سيتم الحفظ عند عودة الاتصال')});
+let armedOut=false;
+$('logout').addEventListener('click',async()=>{
+  if(pendingCount()&&!armedOut){armedOut=true;$('logout').textContent='بيانات لم تُحفظ بعد! اضغط للخروج';setTimeout(()=>{armedOut=false;$('logout').textContent='خروج'},5000);return}
+  armedOut=false;$('logout').textContent='خروج';if(sb)await sb.auth.signOut();orders=[];showLogin();
+});
+$('backupBtn').addEventListener('click',async()=>{
+  $('setMsg').textContent='جاري تجهيز النسخة الاحتياطية…';
+  try{const list=await fetchRange('2000-01-01','9999-12-31');const data={exportedAt:new Date().toISOString(),config:cfgRow(),orders:list,oldLocalBackup:LS.get('sales-backup-before-supabase')};
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));a.download='sales-backup-'+todayStr()+'.json';document.body.appendChild(a);a.click();a.remove();$('setMsg').textContent='تم تنزيل النسخة الاحتياطية.'}
+  catch(e){$('setMsg').textContent='تعذّر تجهيز النسخة الاحتياطية.'}
+});
+if(!window.supabase||SUPABASE_KEY.indexOf('ضع')===0){setSync('err','لم يتم إعداد الاتصال بـ Supabase بعد — ضع المفتاح العام في الملف');}
+else{
+  sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
+  $('loginForm').addEventListener('submit',async e=>{
+    e.preventDefault();$('lMsg').textContent='جاري الدخول…';
+    const {data,error}=await sb.auth.signInWithPassword({email:$('lEmail').value.trim(),password:$('lPass').value});
+    if(error){$('lMsg').textContent=/fetch|network/i.test(error.message)?'لا يوجد اتصال بالإنترنت.':'البريد أو كلمة المرور غير صحيحة.';return}
+    $('lPass').value='';start(data.user);
+  });
+  sb.auth.onAuthStateChange((ev,session)=>{if(ev==='SIGNED_OUT')showLogin();else if(session&&session.user&&!started)start(session.user)});
+  sb.auth.getSession().then(({data})=>{if(data.session&&data.session.user)start(data.session.user);else showLogin()});
+}
 }
 </script>
 </body>
