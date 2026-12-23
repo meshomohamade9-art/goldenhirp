@@ -224,6 +224,20 @@ main{padding:24px 0 40px}
   .rv table{width:100%;border-collapse:collapse;font-size:14px}.rv th,.rv td{border:1px solid #ccc;padding:6px 8px;text-align:start;vertical-align:top}.rv th{background:#f1f1f1}
   .rv .muted{color:#555;font-size:13px}
   </style>
+  <style>
+  .qgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+  .qc{border:1px solid var(--line);border-radius:14px;padding:14px;border-top:5px solid var(--green);display:grid;gap:8px}
+  .qc b{font-size:17px}
+  .qc button{width:100%}
+  .qc button.m{background:var(--green);color:#fff;border-color:var(--green)}
+  </style>
+  <section class="rep" aria-labelledby="h-qp">
+    <h2 id="h-qp">طباعة التقارير</h2>
+    <p class="small" style="margin:-6px 0 12px">كل تقرير يُطبع وحده. «يومي» = اليوم المعروض أعلى الصفحة، و«شهري» = شهره كاملًا.</p>
+    <div class="qgrid" id="qp"></div>
+    <p class="small" id="qMsg" role="status"></p>
+  </section>
+
   <section class="rep" aria-labelledby="h-rep">
     <h2 id="h-rep">التقارير والطباعة</h2>
     <div class="label" style="margin-top:0">نوع التقرير</div>
@@ -440,6 +454,7 @@ function renderSummary(){
   $('sGoods').textContent=money(s.goods+s.fees);$('sFees').textContent=money(s.paid);$('sTotal').textContent=money(s.goods+s.fees-s.paid);
   $('title').textContent=day===todayStr()?'مبيعات اليوم':'مبيعات '+day;
   $('day').value=day;
+  renderQP();
   bars(s.P,$('byProd'),r=>r.v+' قطعة'+(r.amt?' · '+money(r.amt):''));
   renderOpen();
   const names=[...new Set([...cfg.types.map(t=>t.name),...Object.keys(s.T)])];
@@ -605,6 +620,23 @@ async function outRep(lastRep){
   else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([doc],{type:'text/html'}));a.download=name;document.body.appendChild(a);a.click();a.remove();$('rMsg').textContent='تم تنزيل التقرير — افتحه للطباعة.'}
 }
 $('rDl').addEventListener('click',()=>outRep(lastRep));
+/* quick print: products + one report per shipping company, daily or monthly */
+function qpItems(){return [{k:'products',label:'تقرير المنتجات'}].concat(cfg.companies.map(c=>({k:'company',comp:c.name,label:'تقرير شركة '+c.name})))}
+function renderQP(){
+  if(!cfg)return;const mon=day.slice(0,7);
+  $('qp').innerHTML=qpItems().map((x,i)=>`<div class="qc"><b>${esc(x.label)}</b><button data-qi="${i}" data-per="day">طباعة يومي · ${esc(day)}</button><button class="m" data-qi="${i}" data-per="month">طباعة شهري · ${esc(mon)}</button></div>`).join('');
+}
+$('qp').addEventListener('click',async e=>{
+  const b=e.target.closest('[data-qi]');if(!b)return;const x=qpItems()[+b.dataset.qi];if(!x)return;
+  const f=b.dataset.per==='day'?day:monthStart(day),to=b.dataset.per==='day'?day:monthEnd(day);
+  $('qMsg').textContent='جارٍ تجهيز '+x.label+'…';
+  try{
+    const list=await fetchRange(f,to);
+    const body=x.k==='products'?productsBody(f,to,list):companyBody(f,to,list,x.comp);
+    await outRep({f,to,kind:x.k,comp:x.comp,body});
+    $('qMsg').textContent=x.label+' ('+(b.dataset.per==='day'?'يومي':'شهري')+') جاهز للطباعة.';
+  }catch(err){$('qMsg').textContent='تعذّر تجهيز التقرير، حاول مرة أخرى.'}
+});
 
 /* shipping accounts */
 let openList=[],openSeq=0,armedClose=null;
