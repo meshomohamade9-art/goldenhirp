@@ -100,6 +100,9 @@ main{padding:24px 0 40px}
 .go{width:100%;margin-top:14px;background:var(--acc);color:#1b1300;border:0;font-weight:700;font-size:18px;min-height:54px}
 .go:disabled{opacity:.45;cursor:not-allowed}
 .ghost{background:transparent}
+.dup{margin-top:10px;padding:12px 14px;border-radius:12px;background:light-dark(#fff4e0,#3a2a08);color:light-dark(#6b4200,#ffd889);border:2px solid var(--acc);font-size:15px}
+.dup b{display:block;margin-bottom:4px}.dup div{padding:2px 0}
+.dupb{display:inline-block;background:var(--acc);color:#1b1300;border-radius:6px;padding:0 8px;font-size:12px;font-weight:700;margin-inline-start:6px}
 .empty{color:var(--mute);padding:14px;border:1px dashed var(--line);border-radius:12px}
 </style>
 <main class="wrap">
@@ -127,6 +130,8 @@ main{padding:24px 0 40px}
         <label><span class="small"><b>رسوم التوصيل</b></span><input id="cfee" type="number" min="0" step="any" inputmode="decimal" placeholder="0"></label>
       </div>
       <input id="fee" type="hidden" value="0">
+      <label style="display:block;margin-top:10px"><span class="small"><b>رقم هاتف العميل</b></span><input id="phone" type="tel" inputmode="tel" dir="ltr" autocomplete="off" placeholder="مثال: 9xxxxxxx"></label>
+      <div id="dupWarn" class="dup" role="alert" hidden></div>
       <label style="display:block;margin-top:10px"><span class="small">ملاحظة (اسم الزبون / المدينة) — اختياري</span><input id="note" type="text"></label>
 
       <div class="cart" id="cart"></div>
@@ -279,6 +284,7 @@ main{padding:24px 0 40px}
 </main>
 
 <style>
+#toast[hidden]{display:none}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 12px 10px 18px;border-radius:12px;display:flex;gap:12px;align-items:center;z-index:9;box-shadow:0 8px 30px rgba(0,0,0,.25)}
 #toast button{background:var(--acc);color:#1b1300;border:0;min-height:36px}
 </style>
@@ -393,6 +399,10 @@ function compRate(o){return +o.cfee||0}
 const oGoods=o=>o.goods!=null?+o.goods:o.items.reduce((a,it)=>a+it.price*it.qty,0);
 function feeVal(){return 0}
 
+let prevOrders=[],prevSeq=0;
+const normPhone=s=>{const d=String(s||'').replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/\D/g,'');return d.length>8?d.slice(-8):d};
+async function loadPrev(){const my=++prevSeq,d=shift(day,-1);prevOrders=[];try{const l=await fetchRange(d,d);if(my===prevSeq){prevOrders=l;if(cfg){renderNew();renderOrders()}}}catch(e){}}
+function dupsFor(ph,exceptId){const p=normPhone(ph);if(p.length<6)return [];const a=[];for(const o of orders)if(o.id!==exceptId&&normPhone(o.phone)===p)a.push({o,when:'نفس اليوم'});for(const o of prevOrders)if(normPhone(o.phone)===p)a.push({o,when:'اليوم السابق ('+o.date+')'});return a}
 function renderNew(){
   const tiles=allTiles();
   $('prods').innerHTML=tiles.length?tiles.map(p=>{if(isSh(p.name)){const vs=variants(p),any=vs.some(v=>cart[v.key]>0);return `<div class="prod${any?' on':''}"><b>${esc(p.name)}</b><div class="sz">${vs.map(v=>{const n=cart[v.key]||0;return `<div><button data-p="${esc(v.key)}" class="${n?'on':''}">${esc(v.label)}${n?' × '+n:''}</button>${n?`<button class="m" aria-label="إنقاص" data-m="${esc(v.key)}">−</button>`:''}</div>`}).join('')}</div></div>`}const n=cart[p.id]||0;return `<button class="prod${n?' on':''}" data-p="${esc(p.id)}"><b>${esc(p.name)}</b><span>${p.custom?'منتج يدوي':+p.price?esc(money(p.price)):'&nbsp;'}</span>${n?`<i class="qty">${n}</i><span class="minus" role="button" aria-label="إنقاص" data-m="${esc(p.id)}">−</span>`:''}</button>`}).join(''):'<div class="empty">لا توجد منتجات بعد — أضفها من «الإعدادات» أسفل الصفحة.</div>';
@@ -403,8 +413,11 @@ function renderNew(){
   const paidA=Math.min(paidIn(),goods+fee),remA=goods+fee-paidA;
   $('rem').value=(lines.length||goods)?remA.toFixed(Math.max(0,Math.min(3,+cfg.dec||0))):'';
   $('cart').innerHTML=lines.length?lines.map(l=>`<div><span>${esc(l.name)} × ${l.qty}</span><span>${l.price?esc(money(l.price*l.qty)):''}</span></div>`).join('')+`<div class="tot"><span>إجمالي المبلغ</span><span>${esc(money(goods+fee))}</span></div><div><span>تم دفع</span><span>− ${esc(money(paidA))}</span></div><div class="tot"><span>المبلغ المتبقي${compId?' (تحصّله الشركة)':''}</span><span>${esc(money(remA))}</span></div>${cfeeIn()?`<div><span>رسوم التوصيل</span><span>− ${esc(money(cfeeIn()))}</span></div><div class="tot" style="color:var(--green)"><span>المستحق من شركة الشحن</span><span>${esc(money(remA-cfeeIn()))}</span></div>`:''}`:'<p class="small" style="margin:0">لم تُضف منتجات بعد.</p>';
+  const dps=dupsFor($('phone').value);
+  $('dupWarn').hidden=!dps.length;
+  $('dupWarn').innerHTML=dps.length?`<b>تنبيه: يوجد ${dps.length===1?'طلب سابق':dps.length+' طلبات سابقة'} بنفس رقم الهاتف</b>${dps.map(x=>`<div>${esc(x.when)} · الساعة ${esc(x.o.time)} · ${x.o.items.map(it=>esc(it.name)+' × '+it.qty).join('، ')} · ${esc(money(x.o.total))}${x.o.company?' · '+esc(x.o.company):''}${x.o.note?' · '+esc(x.o.note):''}</div>`).join('')}`:'';
   $('save').disabled=!lines.length||!typeId;
-  $('save').textContent=!lines.length?'تسجيل الطلب':!typeId?'اختر نوع التوصيل':'تسجيل الطلب — '+money(goods+fee);
+  $('save').textContent=!lines.length?'تسجيل الطلب':!typeId?'اختر نوع التوصيل':(dps.length?'تسجيل الطلب رغم التكرار — ':'تسجيل الطلب — ')+money(goods+fee);
 }
 
 function bars(rows,el,fmt){
@@ -435,7 +448,7 @@ function renderSummary(){
 function renderOrders(){
   if(!orders.length){$('ordersBox').innerHTML='<div class="empty">لا توجد طلبات مسجلة في هذا اليوم.</div>';return}
   $('ordersBox').innerHTML=`<table class="stack"><thead><tr><th>#</th><th>الوقت</th><th>المنتجات</th><th>التوصيل</th><th>الشركة</th><th>المبلغ</th><th></th></tr></thead><tbody>${
-    orders.map((o,i)=>`<tr><td>${i+1}</td><td>${esc(o.time)}</td><td>${o.items.map(it=>esc(it.name)+' × '+it.qty).join('<br>')}${o.note?`<div class="small">${esc(o.note)}</div>`:''}</td><td>${esc(o.type)}</td><td>${esc(o.company||'—')}</td><td><b>${esc(money(o.total))}</b>${oPaid(o)?`<div class="small">مدفوع ${esc(money(oPaid(o)))} · متبقي ${esc(money(oRem(o)))}</div>`:''}</td><td><button data-del="${esc(o.id)}" class="${armed===o.id?'warn':''}">${armed===o.id?'تأكيد الحذف':'حذف'}</button></td></tr>`).join('')
+    orders.map((o,i)=>`<tr><td>${i+1}</td><td>${esc(o.time)}</td><td>${o.items.map(it=>esc(it.name)+' × '+it.qty).join('<br>')}${o.note?`<div class="small">${esc(o.note)}</div>`:''}${o.phone?`<div class="small"><span dir="ltr">${esc(o.phone)}</span>${dupsFor(o.phone,o.id).length?'<span class="dupb">مكرر</span>':''}</div>`:''}</td><td>${esc(o.type)}</td><td>${esc(o.company||'—')}</td><td><b>${esc(money(o.total))}</b>${oPaid(o)?`<div class="small">مدفوع ${esc(money(oPaid(o)))} · متبقي ${esc(money(oRem(o)))}</div>`:''}</td><td><button data-del="${esc(o.id)}" class="${armed===o.id?'warn':''}">${armed===o.id?'تأكيد الحذف':'حذف'}</button></td></tr>`).join('')
   }</tbody></table>`;
 }
 function renderSettings(){
@@ -464,19 +477,20 @@ const paidIn=()=>{const v=parseFloat($('paid').value);return isNaN(v)?0:v};
 const cfeeIn=()=>{const v=parseFloat($('cfee').value);return isNaN(v)?0:v};
 function autoCfee(){}
 $('paid').addEventListener('input',renderNew);
+$('phone').addEventListener('input',renderNew);
 $('cfee').addEventListener('input',()=>{cfeeTouched=true;renderNew()});
 function addCustom(){const n=$('custom').value.trim();if(!n)return;let k=Object.keys(custom).find(k=>custom[k]===n);const p=cfg.products.find(p=>p.name===n);if(p)k=p.id;if(!k){k='x'+uid();custom[k]=n}if(!isSh(n))cart[k]=(cart[k]||0)+1;$('custom').value='';renderNew();$('custom').focus()}
 $('addCustom').addEventListener('click',addCustom);
 $('custom').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addCustom()}});
-$('clear').addEventListener('click',()=>{cart={};custom={};$('manual').value='';$('paid').value='';$('cfee').value='';cfeeTouched=false;autoCfee();$('note').value='';feeTouched=false;const t=curType();$('fee').value=t?t.fee:'';renderNew()});
+$('clear').addEventListener('click',()=>{cart={};custom={};$('manual').value='';$('paid').value='';$('cfee').value='';cfeeTouched=false;autoCfee();$('note').value='';$('phone').value='';feeTouched=false;const t=curType();$('fee').value=t?t.fee:'';renderNew()});
 $('save').addEventListener('click',()=>{
   const items=cartLines();if(!items.length||!typeId)return;
   const goods=goodsVal(items),fee=feeVal(),comp=cfg.companies.find(c=>c.id===compId);
   const now=new Date();
-  const o={id:uid(),time:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'),items:items.map(({name,price,qty})=>({name,price,qty})),type:curType().name,typeId:typeId,company:comp?comp.name:'',goods,fee,total:goods+fee,paid:Math.min(paidIn(),goods+fee),cfee:cfeeIn(),note:$('note').value.trim()};
+  const o={id:uid(),time:String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0'),items:items.map(({name,price,qty})=>({name,price,qty})),type:curType().name,typeId:typeId,company:comp?comp.name:'',goods,fee,total:goods+fee,paid:Math.min(paidIn(),goods+fee),cfee:cfeeIn(),phone:$('phone').value.replace(/\s+/g,''),note:$('note').value.trim()};
   if(day!==todayStr()){/* recording onto the viewed day */}
   orders=[...orders,o];lastAdded=o.id;persistDay();afterSave();
-  cart={};custom={};$('manual').value='';$('paid').value='';$('cfee').value='';cfeeTouched=false;$('note').value='';feeTouched=false;$('fee').value=curType().fee;autoCfee();
+  cart={};custom={};$('manual').value='';$('paid').value='';$('cfee').value='';cfeeTouched=false;$('note').value='';$('phone').value='';feeTouched=false;$('fee').value=curType().fee;autoCfee();
   renderAll();toast('تم تسجيل الطلب: '+money(o.total));
 });
 $('undo').addEventListener('click',()=>{if(!lastAdded)return;orders=orders.filter(o=>o.id!==lastAdded);lastAdded=null;persistDay();afterSave();renderAll();$('toast').hidden=true});
@@ -485,10 +499,10 @@ $('ordersBox').addEventListener('click',e=>{
   if(armed!==id){armed=id;renderOrders();clearTimeout(armed.t);setTimeout(()=>{if(armed===id){armed=null;renderOrders()}},4000);return}
   armed=null;orders=orders.filter(o=>o.id!==id);persistDay();afterSave();renderAll();
 });
-$('day').addEventListener('change',()=>{if($('day').value){day=$('day').value;loadDay()}});
-$('prev').addEventListener('click',()=>{day=shift(day,-1);loadDay()});
-$('next').addEventListener('click',()=>{day=shift(day,1);loadDay()});
-$('today').addEventListener('click',()=>{day=todayStr();loadDay()});
+$('day').addEventListener('change',()=>{if($('day').value){day=$('day').value;(loadDay(),loadPrev())}});
+$('prev').addEventListener('click',()=>{day=shift(day,-1);(loadDay(),loadPrev())});
+$('next').addEventListener('click',()=>{day=shift(day,1);(loadDay(),loadPrev())});
+$('today').addEventListener('click',()=>{day=todayStr();(loadDay(),loadPrev())});
 $('copy').addEventListener('click',async()=>{
   const s=summary();
   const txt=[`ملخص مبيعات ${day}`,`عدد الطلبات: ${orders.length}`,`عدد القطع: ${s.pieces}`,'',...s.P.map(p=>`• ${p.k}: ${p.v} قطعة`+(p.amt?` (${money(p.amt)})`:'')),'','شركات الشحن:',...s.C.flatMap(c=>[`• ${c.k}: ${c.v} طلب — ${c.pcs} قطعة — الإجمالي ${money(c.goods+c.fee)} — المتبقي ${money(c.rem||0)} — رسوم التوصيل ${money(c.cfee||0)} — الصافي ${money((c.rem||0)-(c.cfee||0))}`,...Object.entries(c.items).map(([k,q])=>`   - ${k}: ${q}`)]),'',...Object.values(s.T).map(t=>`${t.k}: ${t.v}`),'',`مبلغ المنتجات: ${money(s.goods)}`,`رسوم التوصيل: ${money(s.fees)}`,`الإجمالي: ${money(s.goods+s.fees)}`].join('\n');
@@ -511,7 +525,7 @@ function companyBody(from,to,all,name,note){
 <h2>حساب رسوم التوصيل</h2><table><thead><tr>${th('نوع التوصيل')}${th('عدد الطلبات')}${th('رسوم التوصيل')}${th('مبالغ الطلبات')}</tr></thead><tbody>${cfg.types.map(t=>{const x=T[t.name]||{n:0,fees:0,amt:0};return `<tr><td>${esc(t.name)}</td><td>${x.n}</td><td>${esc(money(x.fees))}</td><td>${esc(money(x.amt))}</td></tr>`}).join('')}<tr><td><b>المجموع</b></td><td><b>${list.length}</b></td><td><b>${esc(money(fees))}</b></td><td><b>${esc(money(tot))}</b></td></tr></tbody></table>
 <h2>الحساب النهائي</h2><table><tbody><tr><td>إجمالي مبالغ الطلبات</td><td><b>${esc(money(tot))}</b></td></tr><tr><td>ناقص المدفوع مقدمًا من العملاء</td><td><b>− ${esc(money(paid))}</b></td></tr><tr><td>المتبقي الذي تحصّله الشركة</td><td><b>${esc(money(rem))}</b></td></tr><tr><td>ناقص رسوم التوصيل</td><td><b>− ${esc(money(fees))}</b></td></tr><tr><td><b>صافي المبلغ</b></td><td><b style="font-size:18px">${esc(money(net))}</b></td></tr></tbody></table>
 ${list.length?`<h2>المنتجات المرسلة (${pcs} قطعة)</h2><table><thead><tr>${th('المنتج')}${th('الكمية')}</tr></thead><tbody>${Object.entries(I).sort((a,b)=>b[1]-a[1]).map(([k,q])=>`<tr><td>${esc(k)}</td><td>${q}</td></tr>`).join('')}</tbody></table>
-<h2>تفاصيل الطلبات</h2><table><thead><tr>${th('#')}${th('التاريخ')}${th('المنتجات')}${th('التوصيل')}${th('مبلغ الطلب')}${th('المدفوع')}${th('المتبقي')}${th('رسوم التوصيل')}${th('الصافي')}</tr></thead><tbody>${list.map((o,i)=>{const f=compRate(o);return `<tr><td>${i+1}</td><td>${esc(o.date)} ${esc(o.time)}</td><td>${o.items.map(it=>esc(it.name)+' × '+it.qty).join('<br>')}${o.note?'<br><span class="muted">'+esc(o.note)+'</span>':''}</td><td>${esc(o.type)}</td><td>${esc(money(o.total))}</td><td>${esc(money(oPaid(o)))}</td><td>${esc(money(oRem(o)))}</td><td>${esc(money(f))}</td><td>${esc(money(oRem(o)-f))}</td></tr>`}).join('')}<tr><td></td><td></td><td><b>المجموع</b></td><td></td><td><b>${esc(money(tot))}</b></td><td><b>${esc(money(paid))}</b></td><td><b>${esc(money(rem))}</b></td><td><b>${esc(money(fees))}</b></td><td><b>${esc(money(net))}</b></td></tr></tbody></table>`:'<p>لا توجد طلبات مع هذه الشركة في هذه الفترة.</p>'}</div>`;
+<h2>تفاصيل الطلبات</h2><table><thead><tr>${th('#')}${th('التاريخ')}${th('المنتجات')}${th('التوصيل')}${th('مبلغ الطلب')}${th('المدفوع')}${th('المتبقي')}${th('رسوم التوصيل')}${th('الصافي')}</tr></thead><tbody>${list.map((o,i)=>{const f=compRate(o);return `<tr><td>${i+1}</td><td>${esc(o.date)} ${esc(o.time)}</td><td>${o.items.map(it=>esc(it.name)+' × '+it.qty).join('<br>')}${o.note?'<br><span class="muted">'+esc(o.note)+'</span>':''}${o.phone?'<br><span class="muted" dir="ltr">'+esc(o.phone)+'</span>':''}</td><td>${esc(o.type)}</td><td>${esc(money(o.total))}</td><td>${esc(money(oPaid(o)))}</td><td>${esc(money(oRem(o)))}</td><td>${esc(money(f))}</td><td>${esc(money(oRem(o)-f))}</td></tr>`}).join('')}<tr><td></td><td></td><td><b>المجموع</b></td><td></td><td><b>${esc(money(tot))}</b></td><td><b>${esc(money(paid))}</b></td><td><b>${esc(money(rem))}</b></td><td><b>${esc(money(fees))}</b></td><td><b>${esc(money(net))}</b></td></tr></tbody></table>`:'<p>لا توجد طلبات مع هذه الشركة في هذه الفترة.</p>'}</div>`;
 }
 function productsBody(from,to,list){
   const one=from===to, comps=[...new Set([...cfg.companies.map(c=>c.name),...list.map(o=>o.company||'بدون شركة')])];
@@ -566,7 +580,7 @@ ${one?'':`<h2>حسب اليوم</h2>${t(['التاريخ','الطلبات','ال
 <h2>حسب المنتج</h2>${t(['المنتج','الكمية'],s.P.map(p=>`<tr><td>${esc(p.k)}</td><td>${p.v}</td></tr>`))}
 <h2>حسب شركة الشحن</h2>${t(['الشركة','الطلبات','القطع','نوع التوصيل','الإجمالي','المدفوع','المتبقي','رسوم الشركة','الصافي'],cn.map(n=>{const c=s.C.find(x=>x.k===n)||{v:0,pcs:0,goods:0,fee:0,paid:0,rem:0,cfee:0,types:{},items:{}};return `<tr><td><b>${esc(n)}</b></td><td>${c.v}</td><td>${c.pcs}</td><td>${Object.entries(c.types).map(([a,b])=>esc(a)+': '+b).join('<br>')}</td><td>${esc(money(c.goods+c.fee))}</td><td>${esc(money(c.paid||0))}</td><td>${esc(money(c.rem||0))}</td><td>${esc(money(c.cfee||0))}</td><td><b>${esc(money((c.rem||0)-(c.cfee||0)))}</b></td></tr>`}))}
 ${s.C.map(c=>`<h2>منتجات ${esc(c.k)}</h2>${t(['المنتج','الكمية'],Object.entries(c.items).sort((a,b)=>b[1]-a[1]).map(([k,q])=>`<tr><td>${esc(k)}</td><td>${q}</td></tr>`))}`).join('')}
-<h2>تفاصيل الطلبات</h2>${t(['#','التاريخ','الوقت','المنتجات','التوصيل','الشركة','المبلغ'],list.map((o,i)=>`<tr><td>${i+1}</td><td>${esc(o.date)}</td><td>${esc(o.time)}</td><td>${o.items.map(it=>esc(it.name)+' × '+it.qty).join('<br>')}${o.note?'<br><span class="muted">'+esc(o.note)+'</span>':''}</td><td>${esc(o.type)}</td><td>${esc(o.company||'—')}</td><td>${esc(money(o.total))}</td></tr>`))}`:'<p>لا توجد طلبات في هذه الفترة.</p>'}</div>`;
+<h2>تفاصيل الطلبات</h2>${t(['#','التاريخ','الوقت','المنتجات','التوصيل','الشركة','المبلغ'],list.map((o,i)=>`<tr><td>${i+1}</td><td>${esc(o.date)}</td><td>${esc(o.time)}</td><td>${o.items.map(it=>esc(it.name)+' × '+it.qty).join('<br>')}${o.note?'<br><span class="muted">'+esc(o.note)+'</span>':''}${o.phone?'<br><span class="muted" dir="ltr">'+esc(o.phone)+'</span>':''}</td><td>${esc(o.type)}</td><td>${esc(o.company||'—')}</td><td>${esc(money(o.total))}</td></tr>`))}`:'<p>لا توجد طلبات في هذه الفترة.</p>'}</div>`;
 }
 async function showReport(){
   let f=$('rFrom').value,to=$('rTo').value;
@@ -665,7 +679,7 @@ $('saveSet').addEventListener('click',async()=>{
 const SUPABASE_URL='https://xxspsctduuleoanmjail.supabase.co';
 const SUPABASE_KEY='sb_publishable_yc9QBodttmpungBvyZxy8Q_ZR0kj5KV';   // Publishable key (sb_publishable_...) — لا تضع Service Role Key أبدًا
 // ↑↑↑
-function boot(){typeId=typeId||(cfg.types[0]&&cfg.types[0].id);$('fee').value=0;loadDay();loadSettle().then(refreshOpen).catch(()=>{})}
+function boot(){typeId=typeId||(cfg.types[0]&&cfg.types[0].id);$('fee').value=0;(loadDay(),loadPrev());loadSettle().then(refreshOpen).catch(()=>{})}
 /* نقل بيانات LocalStorage القديمة مرة واحدة، مع نسخة احتياطية */
 async function migrateLocal(){
   const flag=K('migrated');if(LS.get(flag))return;
@@ -706,7 +720,7 @@ async function start(user){
   else setSync('ok','متصل — البيانات محفوظة في Supabase');
 }
 function showLogin(m){started=false;userId=null;cfg=null;$('login').hidden=false;$('lMsg').textContent=m||'';setTimeout(()=>$('lEmail').focus(),50)}
-window.addEventListener('online',()=>{if(!userId)return;setSync('busy','عاد الاتصال — جاري المزامنة…');flush().then(()=>{if(cfg){loadDay();refreshOpen()}})});
+window.addEventListener('online',()=>{if(!userId)return;setSync('busy','عاد الاتصال — جاري المزامنة…');flush().then(()=>{if(cfg){(loadDay(),loadPrev());refreshOpen()}})});
 window.addEventListener('offline',()=>{if(userId)setSync('off','غير متصل بالإنترنت — سيتم الحفظ عند عودة الاتصال')});
 let armedOut=false;
 $('logout').addEventListener('click',async()=>{
